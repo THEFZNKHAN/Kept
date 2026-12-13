@@ -312,7 +312,12 @@ export function seedFromWatched(items: SavedItem[], watchedMovies: unknown, watc
 
 /** What Settings shows about the Trakt connection. */
 export interface TraktStatus {
+  /** The Client ID the user pasted. Never the built-in one, so backups don't carry it. */
   clientId?: string;
+  /** No pasted Client ID: Kept's built-in Trakt app is in use. */
+  builtIn: boolean;
+  /** Connect can work on this install (with the pasted Client ID, or the built-in app on its own extension ID). */
+  canSignIn: boolean;
   connected: boolean;
   username?: string;
   redirectUri: string;

@@ -695,7 +695,11 @@ Send your watching to your own [Trakt](https://trakt.tv) account. It's off until
 
 ### Set it up (once)
 
-1. At **developer.trakt.tv**, sign in and open **My Apps → Create app**. Keep it a **Development** app (only you and up to 16 people you invite can sign in, which is all Kept needs). Trakt gives it a **Client ID** and no client secret: it signs in with PKCE, so none is needed.
+If **Settings → Trakt** shows only a **Connect to Trakt** button, your copy of Kept has Trakt built in: press it, approve
+Kept on Trakt's page, and skip the steps below. Otherwise, or to use an app of your own (under **Use your own Trakt app**):
+
+1. At **developer.trakt.tv**, sign in and open **My Apps**. Trakt asks you to **Connect GitHub** before you can create
+   apps; do that once, then choose **Create app**. Keep it a **Development** app (only you and up to 16 people you invite can sign in, which is all Kept needs). Trakt gives it a **Client ID** and no client secret: it signs in with PKCE, so none is needed.
 2. In Kept, open **Settings → Trakt**, paste the Client ID and press **Save**.
 3. Copy the **Redirect URI** shown there (it looks like `https://<your extension id>.chromiumapp.org/trakt`) and add it to your app's Redirect URIs on Trakt. It must match exactly. It depends on your install, so copy it from Settings rather than from here.
 4. Press **Connect to Trakt** and approve Kept in the Trakt window. Trakt always shows its sign-in page, so check the account name before approving. Reopen Settings if the popup closed meanwhile.

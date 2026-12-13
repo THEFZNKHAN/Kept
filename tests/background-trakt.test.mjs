@@ -153,11 +153,17 @@ before(async () => {
 });
 
 test("a Client ID is checked before it is saved", async () => {
+  // No built-in app ships yet, so with no Client ID there is nothing to sign in with.
+  const before = await send({ action: "traktStatus" });
+  assert.equal(before.trakt.builtIn, false);
+  assert.equal(before.trakt.canSignIn, false);
   const bad = await send({ action: "traktSetClientId", clientId: "not valid!" });
   assert.equal(bad.ok, false);
   const good = await send({ action: "traktSetClientId", clientId: ` ${CLIENT} ` });
   assert.equal(good.ok, true);
   assert.equal(good.trakt.clientId, CLIENT);
+  assert.equal(good.trakt.builtIn, false);
+  assert.equal(good.trakt.canSignIn, true);
   assert.equal(good.trakt.connected, false);
   assert.equal(good.trakt.redirectUri, REDIRECT);
 });

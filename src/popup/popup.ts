@@ -3072,6 +3072,10 @@ tmdbEnrichAllEl.addEventListener("click", () => void enrichShelf());
 const traktClientEl = document.getElementById("trakt-client-id") as HTMLInputElement;
 const traktClientStatusEl = document.getElementById("trakt-client-status")!;
 const traktRedirectEl = document.getElementById("trakt-redirect") as HTMLInputElement;
+const traktOwnAppEl = document.getElementById("trakt-own-app") as HTMLDetailsElement;
+const traktConnectBoxEl = document.getElementById("trakt-connect-box")!;
+const traktHintBuiltInEl = document.getElementById("trakt-hint-built-in")!;
+const traktHintOwnEl = document.getElementById("trakt-hint-own")!;
 const traktConnectEl = document.getElementById("trakt-connect") as HTMLButtonElement;
 const traktConnectLabelEl = document.getElementById("trakt-connect-label")!;
 const traktSyncEl = document.getElementById("trakt-sync") as HTMLButtonElement;
@@ -3129,12 +3133,22 @@ function renderTrakt(): void {
   }
   const hasId = !!t?.clientId;
   const connected = !!t?.connected;
-  traktClientStatusEl.textContent = hasId ? "Client ID saved" : "Not set";
+  // Kept's own Trakt app works here: Connect is all a new user needs, and their own app is an option folded away.
+  const easy = !!t?.builtIn && !!t?.canSignIn;
+  traktHintBuiltInEl.hidden = !easy;
+  traktHintOwnEl.hidden = easy;
+  if (traktOwnAppEl.classList.contains("is-plain") === easy) {
+    traktOwnAppEl.classList.toggle("is-plain", !easy);
+    traktOwnAppEl.open = !easy;
+    if (easy) traktConnectBoxEl.after(traktOwnAppEl);
+    else traktConnectBoxEl.before(traktOwnAppEl);
+  }
+  traktClientStatusEl.textContent = hasId ? "Client ID saved" : t?.builtIn ? "Using Kept's Trakt app" : "Not set";
   traktClientEl.placeholder = hasId ? "Saved. Paste to replace" : "Client ID";
   traktRedirectEl.value = t?.redirectUri ?? "";
   traktConnectLabelEl.textContent = connected ? `Disconnect${t?.username ? ` @${t.username}` : ""}` : "Connect to Trakt";
   document.getElementById("trakt-connect-icon")!.textContent = connected ? "logout" : "login";
-  traktConnectEl.disabled = traktBusy || !hasId;
+  traktConnectEl.disabled = traktBusy || (!connected && !t?.canSignIn);
   traktSyncEl.disabled = traktBusy || !connected || !!t?.running;
   traktPreviewEl.disabled = traktBusy || !connected || !!t?.running;
   traktPullEl.disabled = traktBusy || !connected || !!t?.running;
@@ -3147,7 +3161,7 @@ function renderTrakt(): void {
   prefTraktAutoEl.disabled = prefTraktWatchlistEl.disabled = !connected;
   prefTraktPullEl.value = t?.pull ?? "off";
   prefTraktPullEl.disabled = !connected;
-  traktSummaryEl.textContent = connected ? (t?.username ? `@${t.username}` : "Connected") : hasId ? "Not connected" : "Not set";
+  traktSummaryEl.textContent = connected ? (t?.username ? `@${t.username}` : "Connected") : t?.canSignIn ? "Not connected" : "Not set";
   traktSummaryEl.classList.toggle("is-ok", connected);
 
   const lines: string[] = [];
@@ -3223,8 +3237,16 @@ async function loadTraktSettings(): Promise<void> {
 
 document.getElementById("trakt-save")!.addEventListener("click", async () => {
   const value = traktClientEl.value;
-  if (await traktAsk({ action: "traktSetClientId", clientId: value }, value.trim() ? "Client ID saved. Now add the redirect URI on Trakt, then Connect." : "Client ID removed and signed out.")) {
+  if (await traktAsk({ action: "traktSetClientId", clientId: value })) {
     traktClientEl.value = "";
+    // Read after saving: removing your own Client ID may hand over to Kept's built-in app.
+    showTraktStatus(
+      value.trim()
+        ? "Client ID saved. Now add the redirect URI on Trakt, then Connect."
+        : trakt?.builtIn && trakt.canSignIn
+          ? "Client ID removed. Kept's own Trakt app is used again: press Connect to sign in."
+          : "Client ID removed and signed out."
+    );
   }
 });
 

@@ -485,6 +485,20 @@
   padding: 0 12px;
 }
 
+/* The Trakt Client ID form: folded away when Kept's own app works, shown plainly (before Connect) when it's needed. */
+.s-card-body > .s-more.is-plain {
+  padding: 0;
+}
+
+.s-more.is-plain > summary {
+  display: none;
+}
+
+.s-more.is-plain > .s-more-body {
+  margin-top: 0;
+  padding: 0;
+}
+
 /* Trakt's preview, pull and problem boxes. */
 .s-result {
   margin: 0;

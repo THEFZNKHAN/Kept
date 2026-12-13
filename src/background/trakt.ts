@@ -43,6 +43,7 @@ import {
   reseedIds,
 } from "../shared/trakt-sync.js";
 import { STORAGE_KEY, getAllItems, importItems } from "../shared/storage.js";
+import { resolveTraktClient, type TraktClient } from "../shared/trakt-app.js";
 import {
   parseTraktRating,
   ratingPath,
@@ -122,6 +123,11 @@ async function getSettings(): Promise<TraktSettings> {
     watchlist: raw?.watchlist === true,
     pull: sanitizePullInterval(raw?.pull),
   };
+}
+
+/** The Client ID in use: the one the user pasted, else Kept's built-in app. Undefined when there is neither. */
+async function traktClient(settings?: TraktSettings): Promise<TraktClient | undefined> {
+  return resolveTraktClient((settings ?? (await getSettings())).clientId, chrome.runtime?.id);
 }
 
 async function saveSettings(settings: TraktSettings): Promise<void> {
@@ -264,7 +270,7 @@ async function apiAll(path: string): Promise<unknown[]> {
 }
 
 async function request<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<{ data: T; headers: Headers }> {
-  const { clientId } = await getSettings();
+  const clientId = (await traktClient())?.clientId;
   if (!clientId) throw new TraktError("Add your Trakt Client ID in Settings first.");
   let tokens = await freshTokens(clientId);
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -316,19 +322,20 @@ async function request<T>(path: string, method: "GET" | "POST" = "GET", body?: u
 
 /* ── Connecting ──────────────────────────────────────────── */
 
+/** Saves the user's own Client ID, or removes it (back to the built-in app, if there is one). A change of app signs out. */
 export async function setClientId(value: string): Promise<void> {
   const trimmed = value.trim();
   const settings = await getSettings();
-  if (trimmed === "") {
-    await disconnect();
-    const { clientId: _gone, ...rest } = settings;
-    await saveSettings(rest);
-    return;
+  const { clientId: _old, ...rest } = settings;
+  let next: TraktSettings = rest;
+  if (trimmed !== "") {
+    const clientId = cleanClientId(trimmed);
+    if (!clientId) throw new TraktError("That doesn't look like a Trakt Client ID. Copy it from your app page on Trakt.");
+    next = { ...rest, clientId };
   }
-  const clientId = cleanClientId(trimmed);
-  if (!clientId) throw new TraktError("That doesn't look like a Trakt Client ID. Copy it from your app page on Trakt.");
-  if (clientId !== settings.clientId) await disconnect();
-  await saveSettings({ ...settings, clientId });
+  // Tokens belong to the app that issued them, so they go (and are revoked with that app) before the switch.
+  if ((await traktClient(settings))?.clientId !== (await traktClient(next))?.clientId) await disconnect();
+  await saveSettings(next);
 }
 
 export async function setOptions(options: { auto?: boolean; watchlist?: boolean; pull?: string }): Promise<void> {
@@ -347,7 +354,7 @@ export const TRAKT_PULL_ALARM = "keepshelf-trakt-pull";
 /** The repeating check for changes on Trakt: there only while connected and switched on, at the chosen interval. */
 export async function syncPullAlarm(): Promise<void> {
   const settings = await getSettings();
-  const connected = !!(settings.clientId && (await getAuth()));
+  const connected = !!((await traktClient(settings)) && (await getAuth()));
   if (!connected || settings.pull === "off") {
     await chrome.alarms.clear(TRAKT_PULL_ALARM);
     return;
@@ -360,8 +367,12 @@ export async function syncPullAlarm(): Promise<void> {
 
 /** Opens Trakt's sign-in window, then swaps the code for tokens. */
 export async function connect(): Promise<string | undefined> {
-  const { clientId } = await getSettings();
-  if (!clientId) throw new TraktError("Add your Trakt Client ID first.");
+  const client = await traktClient();
+  if (!client) throw new TraktError("Add your Trakt Client ID first.");
+  if (!client.canSignIn) {
+    throw new TraktError("Kept's built-in Trakt app can't sign in on this copy of Kept. Paste the Client ID of your own Trakt app instead.");
+  }
+  const { clientId } = client;
   const redirect = redirectUri();
   const verifier = makeVerifier(crypto.getRandomValues(new Uint8Array(48)));
   const state = makeState(crypto.getRandomValues(new Uint8Array(24)));
@@ -374,7 +385,10 @@ export async function connect(): Promise<string | undefined> {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
-    throw new TraktError(/did not approve|cancel|closed/i.test(message) ? "Sign-in was cancelled." : `Trakt sign-in didn't finish. Check that the redirect URI on your Trakt app page is ${redirect}`);
+    if (/did not approve|cancel|closed/i.test(message)) throw new TraktError("Sign-in was cancelled.");
+    throw new TraktError(
+      client.source === "own" ? `Trakt sign-in didn't finish. Check that the redirect URI on your Trakt app page is ${redirect}` : "Trakt sign-in didn't finish. Try again in a moment."
+    );
   }
   if (!answer) throw new TraktError("Sign-in was cancelled.");
   const result = codeFromRedirect(answer, redirect, state);
@@ -399,7 +413,7 @@ export async function connect(): Promise<string | undefined> {
 /** Signs out: revokes the token on Trakt (best effort) and forgets what was sent, since another account may follow. */
 export async function disconnect(): Promise<void> {
   const auth = await getAuth();
-  const { clientId } = await getSettings();
+  const clientId = (await traktClient())?.clientId;
   if (auth && clientId) {
     try {
       await timedFetch(`${TRAKT_AUTH_BASE}/oauth/revoke`, {
@@ -547,7 +561,7 @@ export async function previewTrakt(): Promise<TraktPreview> {
 
 async function previewTraktNow(): Promise<TraktPreview> {
   const settings = await getSettings();
-  if (!settings.clientId || !(await getAuth())) throw new TraktError("Connect to Trakt first.");
+  if (!(await traktClient(settings)) || !(await getAuth())) throw new TraktError("Connect to Trakt first.");
   const options: SyncOptions = { watchlist: settings.watchlist };
   let items = await getAllItems();
   let kept: KeptRating[] = [];
@@ -623,7 +637,7 @@ export async function syncTrakt(mode: "auto" | "catchup"): Promise<void> {
     const settings = await getSettings();
     const auth = await getAuth();
     const state = await getState();
-    if (!settings.clientId || !auth) return;
+    if (!(await traktClient(settings)) || !auth) return;
     if (mode === "auto" && (!settings.auto || !state.ready)) return;
     const options: SyncOptions = { watchlist: settings.watchlist };
     try {
@@ -679,10 +693,13 @@ export async function traktStatus(): Promise<TraktStatus> {
   const auth = await getAuth();
   const state = await getState();
   const items = await getAllItems();
-  const connected = !!(settings.clientId && auth);
+  const client = await traktClient(settings);
+  const connected = !!(client && auth);
   const pending = connected && state.seeded ? pendingChanges(items, { watchlist: settings.watchlist }).length : 0;
   return {
     ...(settings.clientId ? { clientId: settings.clientId } : {}),
+    builtIn: client?.source === "built-in",
+    canSignIn: !!client?.canSignIn,
     connected,
     ...(auth?.username ? { username: auth.username } : {}),
     redirectUri: redirectUri(),
@@ -738,8 +755,7 @@ async function personalLists(): Promise<Array<{ name: string; items: unknown }>>
 }
 
 async function requireConnected(): Promise<void> {
-  const settings = await getSettings();
-  if (!settings.clientId || !(await getAuth())) throw new TraktError("Connect to Trakt first.");
+  if (!(await traktClient()) || !(await getAuth())) throw new TraktError("Connect to Trakt first.");
 }
 
 /** What getting from Trakt would change on the shelf. Reads Trakt; changes nothing. */
@@ -834,7 +850,7 @@ export async function applyPull(
  */
 export async function autoPull(fetchInfo: (kind: "movie" | "tv", id: number) => Promise<TmdbInfo | undefined>): Promise<void> {
   const settings = await getSettings();
-  if (settings.pull === "off" || !settings.clientId || !(await getAuth()) || running) return;
+  if (settings.pull === "off" || !(await traktClient(settings)) || !(await getAuth()) || running) return;
   const state = await getState();
   const fingerprint = activityFingerprint(await api<unknown>("/sync/last_activities"));
   if (fingerprint && state.pullFingerprint === fingerprint) {
@@ -848,7 +864,7 @@ export async function autoPull(fetchInfo: (kind: "movie" | "tv", id: number) => 
 
 /** A public read: the Client ID is enough, so this works before connecting. */
 async function publicGet<T>(path: string): Promise<T | undefined> {
-  const { clientId } = await getSettings();
+  const clientId = (await traktClient())?.clientId;
   if (!clientId) return undefined;
   const response = await timedFetch(`${TRAKT_API_BASE}${path}`, { method: "GET", headers: apiHeaders(clientId) });
   if (response.status === 404) return undefined;
@@ -860,7 +876,7 @@ const RATING_CACHE = "keepshelf_trakt_rating_";
 
 /** Trakt's rating for a TMDB title, from a day's cache in session storage when there is one. Undefined without a Client ID. */
 export async function communityRating(tmdb: { kind: "movie" | "tv"; id: number; imdbId?: string }): Promise<TraktRating | null | undefined> {
-  if (!(await getSettings()).clientId) return undefined;
+  if (!(await traktClient())) return undefined;
   const key = `${RATING_CACHE}${tmdb.kind}:${tmdb.id}`;
   const now = Date.now();
   try {
@@ -901,7 +917,7 @@ export async function traktPageFor(tmdb: { kind: "movie" | "tv"; id: number }, t
 
 /** Titles Trakt relates to this one. Public: a Client ID is enough. Empty without one. */
 export async function traktRelated(tmdb: { kind: "movie" | "tv"; id: number; imdbId?: string }): Promise<TraktTitle[]> {
-  if (!(await getSettings()).clientId) return [];
+  if (!(await traktClient())) return [];
   const id = await traktIdFor(tmdb);
   if (!id) return [];
   const path = `/${tmdb.kind === "movie" ? "movies" : "shows"}/${encodeURIComponent(id)}/related?extended=full&limit=${TRAKT_SUGGESTIONS}`;
